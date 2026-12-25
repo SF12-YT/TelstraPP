@@ -16,7 +16,7 @@ import com.sf12.telstrapp.data.PayphoneDatabase
 import com.sf12.telstrapp.data.PayphoneEntity
 import com.sf12.telstrapp.data.PayphoneSearchRequest
 import com.sf12.telstrapp.data.SearchPoint
-import com.sf12.telstrapp.data.onlyDigits
+import com.sf12.telstrapp.data.phoneSearchDigits
 import com.sf12.telstrapp.data.toEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -108,7 +108,7 @@ class PayphoneViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, error = null, isPhoneSearch = true, hasMore = false) }
             try {
-                val digits = cleanQuery.onlyDigits()
+                val digits = cleanQuery.phoneSearchDigits()
                 val found = withContext(Dispatchers.IO) { dao.search(digits, cleanQuery) }
                 val cachedCount = withContext(Dispatchers.IO) { dao.count() }
                 _state.update {
