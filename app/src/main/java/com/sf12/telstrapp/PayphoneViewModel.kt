@@ -35,6 +35,53 @@ import kotlin.coroutines.resume
 private data class ScanArea(val label: String, val lat: Double, val lon: Double)
 
 /**
+ * ACMA Telecommunications Numbering Plan 2025 Schedule 1 gives the
+ * geographic allocation area for each (area code + first two local digits).
+ * These are search-priority hints only: Telstra records and exact full-number
+ * matches remain authoritative. Coordinates are existing regional scan
+ * anchors, not claimed exchange boundaries.
+ */
+private fun candidateScanAreas(digits: String): List<ScanArea> {
+    val prefix = digits.take(4)
+    val labels = when {
+        digits.startsWith("02") -> when (prefix) {
+            "0230", "0240", "0241", "0249" -> listOf("Newcastle, NSW")
+            "0231", "0253", "0263" -> listOf("Bathurst, NSW", "Orange, NSW")
+            "0232", "0242" -> listOf("Wollongong, NSW")
+            "0233", "0243" -> listOf("Gosford, NSW")
+            "0234", "0258", "0268" -> listOf("Dubbo, NSW", "Moree, NSW")
+            "0235", "0255", "0265" -> listOf("Taree, NSW", "Port Macquarie, NSW")
+            "0237", "0257", "0267" -> listOf("Tamworth, NSW", "Armidale, NSW")
+            "0238", "0248" -> listOf("Goulburn, NSW")
+            "0239", "0259", "0269" -> listOf("Wagga Wagga, NSW", "Griffith, NSW")
+            "0244" -> listOf("Nowra, NSW")
+            "0245" -> listOf("Parramatta, NSW", "Sydney CBD, NSW")
+            "0246" -> listOf("Campbelltown, NSW", "Liverpool, NSW")
+            "0247" -> listOf("Penrith, NSW")
+            "0250", "0260" -> listOf("Albury, NSW")
+            "0251", "0252", "0261", "0262" -> listOf("Canberra, ACT")
+            "0256", "0266" -> listOf("Coffs Harbour, NSW")
+            "0254", "0264" -> listOf("Goulburn, NSW", "Nowra, NSW")
+            "0275", "0285", "0294" -> listOf("Chatswood, NSW", "Gosford, NSW")
+            "0278", "0288", "0298" -> listOf("Parramatta, NSW", "Penrith, NSW")
+            "0281", "0287", "0297" -> listOf("Liverpool, NSW", "Campbelltown, NSW")
+            "0279", "0299" -> listOf("Gosford, NSW", "Chatswood, NSW")
+            in listOf("0270","0271","0272","0273","0274","0276","0277","0280","0282","0283","0290","0291","0292","0293","0295","0296") ->
+                listOf("Sydney CBD, NSW", "Parramatta, NSW", "Liverpool, NSW", "Chatswood, NSW", "Penrith, NSW", "Campbelltown, NSW")
+            else -> AUSTRALIAN_SCAN_AREAS.filter { it.label.endsWith(", NSW") || it.label.endsWith(", ACT") }.map { it.label }
+        }
+        digits.startsWith("03") -> AUSTRALIAN_SCAN_AREAS.filter { it.label.endsWith(", VIC") || it.label.endsWith(", TAS") }.map { it.label }
+        digits.startsWith("07") -> AUSTRALIAN_SCAN_AREAS.filter { it.label.endsWith(", QLD") }.map { it.label }
+        digits.startsWith("08") -> AUSTRALIAN_SCAN_AREAS.filter {
+            it.label.endsWith(", SA") || it.label.endsWith(", WA") || it.label.endsWith(", NT")
+        }.map { it.label }
+        else -> emptyList()
+    }
+    val byLabel = AUSTRALIAN_SCAN_AREAS.associateBy { it.label }
+    return labels.distinct().mapNotNull(byLabel::get)
+}
+
+/**
  * Regional scan anchors in every Australian state and territory.
  * Each anchor queries a 20 km radius. This is a useful national collection
  * pass, not a guarantee that every remote or unlisted payphone is covered.
@@ -343,23 +390,105 @@ class PayphoneViewModel(application: Application) : AndroidViewModel(application
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isLoading = true, error = null, isPhoneSearch = true, hasMore = false) }
+            _state.update {
+                it.copy(isLoading = true, error = null, isPhoneSearch = true, hasMore = false,
+                    results = emptyList(), scanArea = null, scanMessage = null)
+            }
             try {
                 val digits = cleanQuery.phoneSearchDigits()
-                val found = withContext(Dispatchers.IO) { dao.search(digits, cleanQuery) }
-                val cachedCount = withContext(Dispatchers.IO) { dao.count() }
+                val isFullAustralianNumber = digits.length == 10 &&
+                    (digits.startsWith("02") || digits.startsWith("03") ||
+                     digits.startsWith("07") || digits.startsWith("08"))
+
+                // Phone searches are exact first. Text/address/cabinet searches
+                // retain the existing local fuzzy-search behaviour.
+                val cached = if (isFullAustralianNumber) {
+                    withContext(Dispatchers.IO) { dao.findByPhoneExact(digits) }
+                } else {
+                    withContext(Dispatchers.IO) { dao.search(digits, cleanQuery) }
+                }
+                if (cached.isNotEmpty() || !isFullAustralianNumber) {
+                    val count = withContext(Dispatchers.IO) { dao.count() }
+                    _state.update {
+                        it.copy(results = cached, isLoading = false,
+                            error = if (cached.isEmpty()) "No matching payphones in the saved directory." else null,
+                            searchLabel = "Local lookup: $cleanQuery", cachedCount = count,
+                            lastUpdated = null, scanArea = null, scanMessage = null)
+                    }
+                    return@launch
+                }
+
+                // Telstra has no number-search endpoint. On a cache miss, use
+                // ACMA geographic allocations to order likely regional queries.
+                val candidates = candidateScanAreas(digits)
+                if (candidates.isEmpty()) {
+                    throw IllegalArgumentException("This number is not a supported Australian geographic landline. Try the full 10-digit number.")
+                }
+
+                var matches = emptyList<PayphoneEntity>()
+                for ((index, area) in candidates.withIndex()) {
+                    _state.update {
+                        it.copy(scanArea = area.label,
+                            scanMessage = "No cached match. Checking likely area ${index + 1}/${candidates.size}: ${area.label}")
+                    }
+
+                    var offset = 0
+                    var pages = 0
+                    while (true) {
+                        val response = withContext(Dispatchers.IO) {
+                            service.listPayphones(
+                                PayphoneSearchRequest(
+                                    point = SearchPoint(area.lat, area.lon),
+                                    radius = 20_000,
+                                    pagination = PaginationRequest(size = 50, from = offset)
+                                )
+                            )
+                        }
+                        val features = response.results?.features.orEmpty()
+                        val entities = features.map {
+                            it.toEntity(response.checkServiceInfoDate.orEmpty())
+                        }.distinctBy { it.cabinetId }
+                        if (entities.isNotEmpty()) {
+                            withContext(Dispatchers.IO) { dao.upsertAll(entities) }
+                        }
+
+                        matches = withContext(Dispatchers.IO) { dao.findByPhoneExact(digits) }
+                        if (matches.isNotEmpty()) break
+
+                        val pageCount = response.pagination?.count ?: features.size
+                        if (pageCount <= 0) break
+                        offset += pageCount
+                        pages += 1
+                        val total = response.pagination?.total
+                        val hasMore = total?.let { offset < it } ?: (pageCount >= 50)
+                        if (!hasMore || pageCount < 50 || pages >= 200) break
+                        delay(900)
+                    }
+
+                    if (matches.isNotEmpty()) break
+                    if (index < candidates.lastIndex) delay(350)
+                }
+
+                val count = withContext(Dispatchers.IO) { dao.count() }
                 _state.update {
                     it.copy(
-                        results = found,
+                        results = matches,
                         isLoading = false,
-                        error = if (found.isEmpty()) "No matching payphones in the local cache. Search by location first to collect records." else null,
-                        searchLabel = "Local lookup: $cleanQuery",
-                        cachedCount = cachedCount,
-                        lastUpdated = null
+                        error = if (matches.isEmpty()) "No exact match found in the likely geographic areas searched. The Telstra endpoint does not support direct number lookup, and its location searches do not guarantee complete national coverage." else null,
+                        searchLabel = "Exact number lookup: $cleanQuery",
+                        cachedCount = count,
+                        lastUpdated = null,
+                        scanArea = null,
+                        scanMessage = if (matches.isNotEmpty()) "Exact number match found and saved for future offline lookups." else "Checked ${candidates.size} likely geographic search area(s)."
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                _state.update { it.copy(isLoading = false, error = error.message ?: "Local lookup failed.") }
+                _state.update {
+                    it.copy(isLoading = false, scanArea = null,
+                        error = error.message ?: "Phone-number lookup failed.")
+                }
             }
         }
     }
