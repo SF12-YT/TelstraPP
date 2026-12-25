@@ -378,7 +378,7 @@ private fun PayphoneHome(viewModel: PayphoneViewModel = viewModel()) {
                         ) {
                             Icon(Icons.Default.Search, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text(if (phoneMode) "Search saved payphones" else "Search location")
+                            Text(if (phoneMode) "Search phone number" else "Search location")
                         }
 
                         if (!phoneMode) {
@@ -577,7 +577,7 @@ private fun PayphoneHome(viewModel: PayphoneViewModel = viewModel()) {
                         Spacer(Modifier.height(10.dp))
                         Text("Your payphone results will appear here", fontWeight = FontWeight.SemiBold, color = TelstraNavy)
                         Text(
-                            "Location searches fetch records from Telstra. Number searches use your local cache.",
+                            "Location searches fetch records from Telstra. Phone-number searches check your cache first, then search likely geographic areas online.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MutedText
                         )

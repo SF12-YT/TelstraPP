@@ -79,13 +79,34 @@ interface PayphoneDao {
 
 @Database(
     entities = [PayphoneEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class PayphoneDatabase : RoomDatabase() {
     abstract fun payphoneDao(): PayphoneDao
 
     companion object {
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    UPDATE payphones
+                    SET normalizedFnn = CASE
+                        WHEN substr(normalizedFnn, 1, 2) = '61' AND length(normalizedFnn) >= 10
+                        THEN '0' || substr(normalizedFnn, 3)
+                        ELSE normalizedFnn
+                    END
+                """.trimIndent())
+                db.execSQL("""
+                    UPDATE payphones
+                    SET normalizedCli = CASE
+                        WHEN substr(normalizedCli, 1, 2) = '61' AND length(normalizedCli) >= 10
+                        THEN '0' || substr(normalizedCli, 3)
+                        ELSE normalizedCli
+                    END
+                """.trimIndent())
+            }
+        }
+
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -142,7 +163,7 @@ abstract class PayphoneDatabase : RoomDatabase() {
                     PayphoneDatabase::class.java,
                     "telstra_payphones.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }
@@ -167,8 +188,8 @@ fun PayphoneFeature.toEntity(updatedAt: String): PayphoneEntity {
         cabinetId = safeCabinet,
         fnn = safeFnn,
         cli = safeCli,
-        normalizedFnn = safeFnn.onlyDigits(),
-        normalizedCli = safeCli.onlyDigits(),
+        normalizedFnn = safeFnn.phoneSearchDigits(),
+        normalizedCli = safeCli.phoneSearchDigits(),
         address = address.orEmpty(),
         state = state.orEmpty(),
         postcode = postcode,
