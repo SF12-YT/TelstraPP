@@ -1,9 +1,11 @@
 package com.sf12.telstrapp
 
 import android.Manifest
+import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -132,6 +134,47 @@ private fun PayphoneHome(viewModel: PayphoneViewModel = viewModel()) {
         }
     }
 
+    val roleManager = remember(context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            context.getSystemService(RoleManager::class.java)
+        } else null
+    }
+    var screeningRoleHeld by remember {
+        mutableStateOf(roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true)
+    }
+    val screeningRoleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        screeningRoleHeld = roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && roleManager?.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) == true) {
+            screeningRoleLauncher.launch(
+                roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
+            )
+        }
+    }
+    val enableIncomingCallAlerts: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            roleManager?.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) == true
+        ) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                screeningRoleLauncher.launch(
+                    roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
+                )
+            }
+        }
+    }
+
     Scaffold(
         containerColor = PageBackground,
         topBar = {
@@ -185,6 +228,53 @@ private fun PayphoneHome(viewModel: PayphoneViewModel = viewModel()) {
                             "Search nearby locations or look up numbers you've already collected.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TelstraNavy
+                        )
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Incoming-call alerts", fontWeight = FontWeight.Bold, color = TelstraNavy)
+                        Text(
+                            when {
+                                Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ->
+                                    "Automatic caller identification requires Android 10 or later."
+                                screeningRoleHeld ->
+                                    "Enabled. TelstraPP can identify eligible incoming numbers using your saved payphone directory."
+                                else ->
+                                    "Show a brief heads-up alert when an incoming number matches a saved payphone."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedText
+                        )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                            roleManager?.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) == true
+                        ) {
+                            Button(
+                                onClick = enableIncomingCallAlerts,
+                                enabled = !screeningRoleHeld,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = TelstraBlue),
+                                shape = RoundedCornerShape(13.dp)
+                            ) {
+                                Icon(Icons.Default.Phone, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (screeningRoleHeld) "Incoming alerts enabled" else "Enable incoming-call alerts")
+                            }
+                        }
+                        Text(
+                            "Android controls which calls are shared with caller-ID services. Calls saved in Contacts and calls marked private, unknown or unavailable may not be passed to TelstraPP. Enabling this may replace another call-screening app.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedText
                         )
                     }
                 }
