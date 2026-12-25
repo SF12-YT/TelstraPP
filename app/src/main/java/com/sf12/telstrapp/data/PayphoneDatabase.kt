@@ -7,14 +7,15 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
-import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Entity(
     tableName = "payphones",
-    primaryKeys = ["cabinetId", "fnn"],
+    primaryKeys = ["cabinetId"],
     indices = [
         Index(value = ["normalizedFnn"]),
         Index(value = ["normalizedCli"]),
@@ -67,13 +68,59 @@ interface PayphoneDao {
 
 @Database(
     entities = [PayphoneEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class PayphoneDatabase : RoomDatabase() {
     abstract fun payphoneDao(): PayphoneDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS payphones_new (
+                        cabinetId TEXT NOT NULL,
+                        fnn TEXT NOT NULL,
+                        cli TEXT NOT NULL,
+                        normalizedFnn TEXT NOT NULL,
+                        normalizedCli TEXT NOT NULL,
+                        address TEXT NOT NULL,
+                        state TEXT NOT NULL,
+                        postcode INTEGER,
+                        latitude REAL NOT NULL,
+                        longitude REAL NOT NULL,
+                        phoneAttributes TEXT NOT NULL,
+                        type TEXT NOT NULL,
+                        distanceMeters INTEGER,
+                        lastSeenAt TEXT NOT NULL,
+                        PRIMARY KEY(cabinetId)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO payphones_new (
+                        cabinetId, fnn, cli, normalizedFnn, normalizedCli,
+                        address, state, postcode, latitude, longitude,
+                        phoneAttributes, type, distanceMeters, lastSeenAt
+                    )
+                    SELECT
+                        cabinetId, fnn, cli, normalizedFnn, normalizedCli,
+                        address, state, postcode, latitude, longitude,
+                        phoneAttributes, type, distanceMeters, lastSeenAt
+                    FROM payphones
+                    ORDER BY lastSeenAt ASC
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE payphones")
+                db.execSQL("ALTER TABLE payphones_new RENAME TO payphones")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_payphones_normalizedFnn ON payphones(normalizedFnn)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_payphones_normalizedCli ON payphones(normalizedCli)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_payphones_postcode ON payphones(postcode)")
+            }
+        }
+
         @Volatile
         private var instance: PayphoneDatabase? = null
 
@@ -83,7 +130,10 @@ abstract class PayphoneDatabase : RoomDatabase() {
                     context.applicationContext,
                     PayphoneDatabase::class.java,
                     "telstra_payphones.db"
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
     }
 }
