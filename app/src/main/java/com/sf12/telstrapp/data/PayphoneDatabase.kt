@@ -54,6 +54,7 @@ interface PayphoneDao {
         )
         OR lower(address) LIKE '%' || lower(:text) || '%'
         OR lower(cabinetId) LIKE '%' || lower(:text) || '%'
+        OR CAST(postcode AS TEXT) LIKE '%' || :text || '%'
         ORDER BY address COLLATE NOCASE
         LIMIT 250
         """
@@ -88,6 +89,12 @@ abstract class PayphoneDatabase : RoomDatabase() {
 }
 
 fun String.onlyDigits(): String = filter(Char::isDigit)
+
+/** Convert an Australian international +61 number to its domestic 0-prefixed form. */
+fun String.phoneSearchDigits(): String {
+    val digits = onlyDigits()
+    return if (digits.startsWith("61") && digits.length >= 10) "0${digits.drop(2)}" else digits
+}
 
 fun PayphoneFeature.toEntity(updatedAt: String): PayphoneEntity {
     val safeFnn = fnn.orEmpty().ifBlank { "UNKNOWN" }
