@@ -57,7 +57,8 @@ class PayphoneViewModel(application: Application) : AndroidViewModel(application
 
     private fun refreshCachedCount() {
         viewModelScope.launch {
-            _state.update { it.copy(cachedCount = dao.count()) }
+            val count = withContext(Dispatchers.IO) { dao.count() }
+            _state.update { it.copy(cachedCount = count) }
         }
     }
 
@@ -109,13 +110,14 @@ class PayphoneViewModel(application: Application) : AndroidViewModel(application
             try {
                 val digits = cleanQuery.onlyDigits()
                 val found = withContext(Dispatchers.IO) { dao.search(digits, cleanQuery) }
+                val cachedCount = withContext(Dispatchers.IO) { dao.count() }
                 _state.update {
                     it.copy(
                         results = found,
                         isLoading = false,
                         error = if (found.isEmpty()) "No matching payphones in the local cache. Search by location first to collect records." else null,
                         searchLabel = "Local lookup: $cleanQuery",
-                        cachedCount = dao.count(),
+                        cachedCount = cachedCount,
                         lastUpdated = null
                     )
                 }
@@ -156,6 +158,7 @@ class PayphoneViewModel(application: Application) : AndroidViewModel(application
             val total = response.pagination?.total
             val more = entities.isNotEmpty() && (total?.let { nextOffset < it } ?: (pageCount >= 50))
             val merged = if (append) _state.value.results + entities else entities
+            val cachedCount = withContext(Dispatchers.IO) { dao.count() }
             _state.update {
                 it.copy(
                     results = merged.distinctBy { row -> row.cabinetId to row.fnn },
@@ -164,7 +167,7 @@ class PayphoneViewModel(application: Application) : AndroidViewModel(application
                     lastUpdated = response.checkServiceInfoDate,
                     searchLabel = label,
                     hasMore = more,
-                    cachedCount = dao.count(),
+                    cachedCount = cachedCount,
                     isPhoneSearch = false
                 )
             }
