@@ -58,14 +58,22 @@ class IncomingPayphoneCallScreeningService : CallScreeningService() {
                 return@launch
             }
 
-            val matches = runCatching {
+            val lookup = runCatching {
                 PayphoneDatabase.getInstance(context)
                     .payphoneDao()
                     .findByPhoneExact(digits)
-            }.getOrElse {
-                emptyList()
             }
 
+            if (lookup.isFailure) {
+                IncomingCallAlert.show(
+                    context,
+                    title = "Payphone lookup unavailable",
+                    message = "The saved payphone directory could not be opened."
+                )
+                return@launch
+            }
+
+            val matches = lookup.getOrNull().orEmpty()
             when {
                 matches.isEmpty() -> IncomingCallAlert.show(
                     context,
