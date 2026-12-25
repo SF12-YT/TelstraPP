@@ -44,6 +44,7 @@ import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -333,6 +334,79 @@ private fun PayphoneHome(viewModel: PayphoneViewModel = viewModel()) {
                                 "${state.cachedCount} payphones cached on this device",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MutedText
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "Offline Australian directory",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TelstraNavy
+                        )
+                        Text(
+                            "Collects payphones around major cities and regional centres across every state and territory. It is a regional sweep, not a guarantee that every remote payphone is covered.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedText
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${state.scanCompletedAreas} / ${state.scanTotalAreas} areas",
+                                fontWeight = FontWeight.SemiBold,
+                                color = TelstraBlue
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                "${state.cachedCount} saved",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MutedText
+                            )
+                        }
+                        val scanProgress = if (state.scanTotalAreas == 0) 0f
+                            else state.scanCompletedAreas.toFloat() / state.scanTotalAreas.toFloat()
+                        LinearProgressIndicator(
+                            progress = scanProgress.coerceIn(0f, 1f),
+                            modifier = Modifier.fillMaxWidth(),
+                            color = TelstraBlue,
+                            trackColor = Color(0xFFE8EDF7)
+                        )
+                        state.scanArea?.let { area ->
+                            Text("Current area: $area", style = MaterialTheme.typography.labelMedium, color = TelstraNavy)
+                        }
+                        state.scanMessage?.let { message ->
+                            Text(message, style = MaterialTheme.typography.bodySmall, color = MutedText)
+                        }
+                        Button(
+                            onClick = {
+                                if (state.scanIsRunning) viewModel.pauseNationwideScan()
+                                else viewModel.startNationwideScan()
+                            },
+                            enabled = state.scanIsRunning || !state.isLoading,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (state.scanIsRunning) TelstraNavy else TelstraBlue
+                            ),
+                            shape = RoundedCornerShape(13.dp)
+                        ) {
+                            Text(
+                                when {
+                                    state.scanIsRunning -> "Pause directory scan"
+                                    state.scanCompletedAreas >= state.scanTotalAreas && state.scanCompletedAreas > 0 -> "Refresh regional directory"
+                                    state.scanCompletedAreas > 0 -> "Resume directory scan"
+                                    else -> "Build offline directory"
+                                }
                             )
                         }
                     }
