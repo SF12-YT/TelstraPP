@@ -15,7 +15,7 @@ A personal Android payphone finder built around the Telstra payphone location en
 - No account, analytics, advertising, or application backend.
 - Payphone results are stored locally on the device.
 - Location is used only when the user explicitly requests a current-location search.
-- Location search text is geocoded on-device where the Android geocoder supports it.
+- Typed address or postcode searches are resolved through Android's Geocoder; entering raw latitude/longitude avoids geocoding.
 
 ## API
 
