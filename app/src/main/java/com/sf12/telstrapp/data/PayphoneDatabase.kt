@@ -62,6 +62,17 @@ interface PayphoneDao {
     )
     suspend fun search(digits: String, text: String): List<PayphoneEntity>
 
+    @Query(
+        """
+        SELECT * FROM payphones
+        WHERE :digits != ''
+          AND (normalizedFnn = :digits OR normalizedCli = :digits)
+        ORDER BY address COLLATE NOCASE
+        LIMIT 10
+        """
+    )
+    suspend fun findByPhoneExact(digits: String): List<PayphoneEntity>
+
     @Query("SELECT COUNT(*) FROM payphones")
     suspend fun count(): Int
 }
